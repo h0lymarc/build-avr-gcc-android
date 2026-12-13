@@ -16,6 +16,10 @@ on:
       avrlibc_version:
         default: "2.3.2"
         required: true
+      tools_version:
+        description: "Folder name under packages/arduino/tools/avr-gcc/ (must match runtime.tools.avr-gcc in the core's platform.txt)"
+        default: "7.3.0-atmel3.6.1-arduino7"
+        required: true
   push:
     tags:
       - "v*"
@@ -35,7 +39,7 @@ env:
   NDK_VERSION: "29.0.14206865"
   # Chips whose crt*.o files are kept in the final toolchain (space separated).
   # Set to "" to keep every chip.
-  KEEP_CHIPS: "atmega328p atmega328pb atmega328 atmega168 atmega168p atmega88 atmega48 atmega8 atmega16 atmega32 atmega128 atmega1280 atmega2560 atmega32u4 atmega16u2 atmega8u2 atmega644p atmega1284p attiny85 attiny84 attiny45 attiny44 attiny25 attiny24 attiny13 attiny13a attiny2313 attiny4313 attiny88"
+  KEEP_CHIPS: "atmega328p atmega328pb atmega328 atmega168 atmega168p atmega88 atmega48 atmega8 atmega16 atmega32 atmega128 atmega1280 atmega2560 atmega32u4 atmega16u2 atmega8u2 atmega644p atmega1284p atmega4809 attiny85 attiny84 attiny45 attiny44 attiny25 attiny24 attiny13 attiny13a attiny2313 attiny4313 attiny88"
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -406,20 +410,27 @@ jobs:
             done
           fi
 
+          # Arduino recipes call avr-gcc-ar / avr-gcc-nm / avr-gcc-ranlib.
+          # Without LTO they are plain ar/nm/ranlib, so make sure they exist.
+          for t in ar nm ranlib; do
+            [ -e "$OUT/bin/avr-gcc-$t" ] || cp -L "$OUT/bin/avr-$t" "$OUT/bin/avr-gcc-$t"
+          done
+
           # ---- strip ----
           find "$OUT/bin" "$OUT/avr/bin" "$OUT/libexec" \
             -type f -executable -exec "$NDK_BIN/llvm-strip" --strip-unneeded {} + 2>/dev/null || true
 
           echo "files: $(find "$OUT" -type f | wc -l)"; du -sh "$OUT"
-          file "$OUT/bin/avr-gcc" "$OUT/bin/avr-ld" "$OUT"/libexec/gcc/avr/*/cc1plus
+          file "$OUT/bin/avr-gcc" "$OUT/bin/avr-g++" "$OUT/bin/avr-ld" "$OUT"/libexec/gcc/avr/*/cc1plus
           "$NDK_BIN/llvm-readelf" -lW "$OUT/bin/avr-gcc" | grep -E "LOAD|TLS" || true
 
-      - name: Package (full toolchain, jniLibs, sysroot)
+      - name: Package (full toolchain, jniLibs, sysroot, Arduino tool tree)
         run: |
           exec > >(tee -a "$LOGS/package-${{ matrix.abi }}.log") 2>&1
           OUT="$WORK/out/avr-gcc"
           ABI="${{ matrix.abi }}"
           GCCV="${{ inputs.gcc_version || '15.2.0' }}"
+          TV="${{ inputs.tools_version || '7.3.0-atmel3.6.1-arduino7' }}"
 
           # 1) full toolchain, links dereferenced (works on filesystems without links)
           tar -h --hard-dereference -cJf "$WORK/avr-gcc-${GCCV}-android-${ABI}.tar.xz" \
@@ -432,10 +443,14 @@ jobs:
           put()  { cp -L "$(pick "${@:2}")" "$PKG/$1" && chmod 755 "$PKG/$1"; }
 
           put libavr-gcc.so     "$OUT/bin/avr-gcc"
+          put libavr-gpp.so     "$OUT/bin/avr-g++"
           put libavr-ar.so      "$OUT/bin/avr-ar"
           put libavr-ranlib.so  "$OUT/bin/avr-ranlib"
+          put libavr-nm.so      "$OUT/bin/avr-nm"
           put libavr-objcopy.so "$OUT/bin/avr-objcopy"
+          put libavr-objdump.so "$OUT/bin/avr-objdump"
           put libavr-size.so    "$OUT/bin/avr-size"
+          put libavr-strip.so   "$OUT/bin/avr-strip"
           put libavr-as.so      "$OUT/bin/avr-as"  "$OUT/avr/bin/as"
           put libavr-ld.so      "$OUT/bin/avr-ld"  "$OUT/avr/bin/ld.bfd" "$OUT/avr/bin/ld"
           put libcc1.so         $OUT/libexec/gcc/avr/*/cc1
@@ -453,7 +468,86 @@ jobs:
             rm -rf "$SYS/avr/bin" "$SYS"/lib/gcc/avr/*/plugin
             (cd "$SYS" && zip -qr "$WORK/avr-gcc-${GCCV}-sysroot.zip" .)
           fi
-          ls -lh "$WORK"/*.tar.xz "$WORK"/*.zip 2>/dev/null || true
+
+          # 4) Arduino-style tool tree:
+          #    extract into  ~/.arduino15/packages/arduino/tools/
+          #    result:       tools/avr-gcc/<TV>/{bin,avr,lib,libexec}
+          #    plus the files needed to make arduino:avr (GCC 7.3 recipes) work
+          #    with this GCC 15 build (no LTO) and to wire up the .so executables.
+          A="$WORK/arduino/avr-gcc/$TV"
+          rm -rf "$WORK/arduino"; mkdir -p "$A"
+          cp -aL "$OUT/." "$A/"
+
+          # symlink map for apps that ship the executables as jniLibs *.so
+          # format: <path relative to the tool dir> <lib*.so in nativeLibraryDir>
+          cat > "$A/links.txt" <<EOF
+          bin/avr-gcc libavr-gcc.so
+          bin/avr-g++ libavr-gpp.so
+          bin/avr-ar libavr-ar.so
+          bin/avr-gcc-ar libavr-ar.so
+          bin/avr-ranlib libavr-ranlib.so
+          bin/avr-gcc-ranlib libavr-ranlib.so
+          bin/avr-nm libavr-nm.so
+          bin/avr-gcc-nm libavr-nm.so
+          bin/avr-objcopy libavr-objcopy.so
+          bin/avr-objdump libavr-objdump.so
+          bin/avr-size libavr-size.so
+          bin/avr-strip libavr-strip.so
+          bin/avr-as libavr-as.so
+          bin/avr-ld libavr-ld.so
+          avr/bin/as libavr-as.so
+          avr/bin/ld libavr-ld.so
+          libexec/gcc/avr/$GCCV/cc1 libcc1.so
+          libexec/gcc/avr/$GCCV/cc1plus libcc1plus.so
+          libexec/gcc/avr/$GCCV/collect2 libcollect2.so
+          EOF
+          sed -i 's/^ *//' "$A/links.txt"
+
+          # platform.local.txt for arduino:avr 1.8.x: same recipes, LTO removed
+          # (static binaries cannot dlopen the LTO linker plugin)
+          cat > "$A/platform.local.txt" <<'EOF'
+          # Copy next to  packages/arduino/hardware/avr/<version>/platform.txt
+          compiler.c.flags=-c -g -Os {compiler.warning_flags} -std=gnu11 -ffunction-sections -fdata-sections -MMD
+          compiler.cpp.flags=-c -g -Os {compiler.warning_flags} -std=gnu++11 -fpermissive -fno-exceptions -ffunction-sections -fdata-sections -fno-threadsafe-statics -Wno-error=narrowing -MMD
+          compiler.S.flags=-c -g -x assembler-with-cpp -MMD
+          compiler.c.elf.flags={compiler.warning_flags} -Os -g -Wl,--gc-sections
+          compiler.ar.cmd=avr-gcc-ar
+          # needed when bin/* are symlinks into nativeLibraryDir
+          compiler.c.extra_flags=-no-canonical-prefixes
+          compiler.cpp.extra_flags=-no-canonical-prefixes
+          compiler.S.extra_flags=-no-canonical-prefixes
+          compiler.c.elf.extra_flags=-no-canonical-prefixes
+          EOF
+          sed -i 's/^ *//' "$A/platform.local.txt"
+
+          tar -cjf "$WORK/avr-gcc-${GCCV}-arduino-${ABI}.tar.bz2" -C "$WORK/arduino" avr-gcc
+          (cd "$WORK" && sha256sum "avr-gcc-${GCCV}-arduino-${ABI}.tar.bz2" \
+             > "avr-gcc-${GCCV}-arduino-${ABI}.tar.bz2.sha256")
+
+          ls -lh "$WORK"/*.tar.xz "$WORK"/*.tar.bz2 "$WORK"/*.zip 2>/dev/null || true
+
+      # An x86_64 static Android binary normally runs on the Ubuntu runner,
+      # which lets us test the Arduino tree from a *different* prefix.
+      - name: Smoke test Arduino tree (x86_64 only)
+        if: matrix.abi == 'x86_64'
+        continue-on-error: true
+        run: |
+          TV="${{ inputs.tools_version || '7.3.0-atmel3.6.1-arduino7' }}"
+          T="$WORK/arduino/avr-gcc/$TV"
+          cp -a "$T" /tmp/reloc
+          cd /tmp
+          printf 'int main(void){for(;;);}\n'                 > t.c
+          printf 'extern "C" void f(void){}\nint main(){f();for(;;);}\n' > t.cpp
+          F="-no-canonical-prefixes -mmcu=atmega328p -Os -ffunction-sections -fdata-sections"
+          /tmp/reloc/bin/avr-gcc $F -print-search-dirs | head -5
+          /tmp/reloc/bin/avr-gcc $F -c t.c   -o t.o
+          /tmp/reloc/bin/avr-g++ $F -fno-exceptions -c t.cpp -o tpp.o
+          /tmp/reloc/bin/avr-gcc $F -Wl,--gc-sections t.o   -o t.elf
+          /tmp/reloc/bin/avr-gcc $F -Wl,--gc-sections tpp.o -o tpp.elf
+          /tmp/reloc/bin/avr-gcc-ar rcs libt.a t.o
+          /tmp/reloc/bin/avr-objcopy -O ihex -R .eeprom t.elf t.hex
+          /tmp/reloc/bin/avr-size t.elf tpp.elf
+          test -s t.hex && echo "SMOKE TEST OK"
 
       - name: Upload full toolchain artifact
         uses: actions/upload-artifact@v7
@@ -466,6 +560,20 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: ${{ env.WORK }}/avr-gcc-*-jnilibs-${{ matrix.abi }}.tar.xz
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload Arduino tool tree artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.WORK }}/avr-gcc-*-arduino-${{ matrix.abi }}.tar.bz2
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload Arduino tool tree checksum
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.WORK }}/avr-gcc-*-arduino-${{ matrix.abi }}.tar.bz2.sha256
           archive: false
           if-no-files-found: error
 
