@@ -1,1 +1,1 @@
-# build-avr-ggc-android
+# build-avr-gcc-android
