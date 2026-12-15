@@ -11,10 +11,10 @@ on:
         default: "2.26"
         required: true
       gcc_version:
-        default: "15.2.0"
+        default: "7.3.0"
         required: true
       avrlibc_version:
-        default: "2.3.2"
+        default: "2.0.0"
         required: true
       tools_version:
         description: "Folder name under packages/arduino/tools/avr-gcc/ (must match runtime.tools.avr-gcc in the core's platform.txt)"
@@ -45,7 +45,11 @@ jobs:
   # ---------------------------------------------------------------------------
   build-native:
     name: Build Native Linux -> AVR
-    runs-on: ubuntu-24.04
+    # Ubuntu 22.04 ships GCC 11 as host compiler. GCC 7.3.0 + binutils 2.26
+    # are much easier to build with an older host than with Ubuntu 24.04's
+    # GCC 13/14. The produced binaries still run fine on ubuntu-24.04
+    # (glibc forward-compatibility).
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
 
     steps:
@@ -71,36 +75,22 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bison flex texinfo gawk m4 autoconf automake \
+          sudo apt-get install -y build-essential bison flex texinfo gawk m4 \
             curl xz-utils bzip2 zstd libgmp-dev libmpfr-dev libmpc-dev
 
       - name: Download & extract sources
         run: |
           mkdir -p "$WORK/src" "$WORK/build"
           cd "$WORK/src"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '15.2.0' }}/gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
-          AVRLIBC_VER="${{ inputs.avrlibc_version || '2.3.2' }}"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          AVRLIBC_VER="${{ inputs.avrlibc_version || '2.0.0' }}"
           AVRLIBC_TAG="avr-libc-${AVRLIBC_VER//./_}-release"
-          AVRLIBC_ASSET="avr-libc-${AVRLIBC_VER}.tar.bz2"
-          if curl -fL --retry 5 --retry-all-errors \
-            -o "$AVRLIBC_ASSET" \
-            "https://github.com/avrdudes/avr-libc/releases/download/${AVRLIBC_TAG}/${AVRLIBC_ASSET}"; then
-            tar -xjf "$AVRLIBC_ASSET"
-          else
-            echo "No release asset found; falling back to the avr-libc source tag"
-            AVRLIBC_TAG_ARCHIVE="avr-libc-${AVRLIBC_VER}.tar.gz"
-            curl -fL --retry 5 --retry-all-errors \
-              -o "$AVRLIBC_TAG_ARCHIVE" \
-              "https://codeload.github.com/avrdudes/avr-libc/tar.gz/refs/tags/${AVRLIBC_TAG}"
-            top_dir="$(tar -tzf "$AVRLIBC_TAG_ARCHIVE" | sed -n '1s#/.*##p')"
-            tar -xzf "$AVRLIBC_TAG_ARCHIVE"
-            mv "$top_dir" "avr-libc-${AVRLIBC_VER}"
-            (cd "avr-libc-${AVRLIBC_VER}" && ./bootstrap)
-          fi
+          curl -fL --retry 5 --retry-all-errors -O "https://github.com/avrdudes/avr-libc/releases/download/${AVRLIBC_TAG}/avr-libc-${AVRLIBC_VER}.tar.bz2"
 
           tar -xf "binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
-          tar -xf "gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
+          tar -xf "gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          tar -xf "avr-libc-${AVRLIBC_VER}.tar.bz2"
           rm -f *.tar.*
 
       - name: Build native binutils
@@ -110,7 +100,8 @@ jobs:
           "$WORK/src/binutils-${{ inputs.binutils_version || '2.26' }}/configure" \
             --prefix="$NATIVE_PREFIX" --target=avr \
             --disable-nls --disable-werror --disable-gdb --disable-sim \
-            --disable-gold --disable-gprofng --disable-plugins --without-zstd
+            --disable-gold --disable-gprofng --disable-plugins --without-zstd \
+            CFLAGS="-O2 -Wno-error" CXXFLAGS="-O2 -Wno-error"
           make -j"$(nproc)" || make -j1
           make install
           rm -rf "$WORK/build/binutils"
@@ -119,15 +110,25 @@ jobs:
         run: |
           exec > >(tee -a "$LOGS/native-gcc.log") 2>&1
           export PATH="$NATIVE_PREFIX/bin:$PATH"
+
+          # GCC 7.3.0 (and binutils 2.26) predate several transitive C++ include
+          # removals in newer libstdc++. Force-include <limits> only for C++
+          # compilations so C files are unaffected.
+          GCC_CXX_EXTRA="-include limits -Wno-error"
+
           mkdir -p "$WORK/build/gcc" && cd "$WORK/build/gcc"
-          "$WORK/src/gcc-${{ inputs.gcc_version || '15.2.0' }}/configure" \
+          "$WORK/src/gcc-${{ inputs.gcc_version || '7.3.0' }}/configure" \
             --prefix="$NATIVE_PREFIX" --target=avr \
             --enable-languages=c,c++ --with-avrlibc --with-dwarf2 \
             --enable-fixed-point --disable-nls --disable-shared \
             --disable-threads --disable-libssp --disable-libquadmath \
             --disable-libgomp --disable-libatomic --disable-libstdcxx \
             --disable-libada --disable-libcc1 --disable-plugin --disable-lto \
-            --without-isl --without-zstd
+            --without-isl \
+            CFLAGS="-O2 -Wno-error" \
+            CXXFLAGS="-O2 $GCC_CXX_EXTRA" \
+            CFLAGS_FOR_BUILD="-O2 -Wno-error" \
+            CXXFLAGS_FOR_BUILD="-O2 $GCC_CXX_EXTRA"
           make -j"$(nproc)" all-gcc all-target-libgcc || make -j1 all-gcc all-target-libgcc
           make install-gcc install-target-libgcc
           rm -rf "$WORK/build/gcc"
@@ -137,7 +138,7 @@ jobs:
           exec > >(tee -a "$LOGS/native-avrlibc.log") 2>&1
           export PATH="$NATIVE_PREFIX/bin:$PATH"
           mkdir -p "$WORK/build/avrlibc" && cd "$WORK/build/avrlibc"
-          "$WORK/src/avr-libc-${{ inputs.avrlibc_version || '2.3.2' }}/configure" \
+          "$WORK/src/avr-libc-${{ inputs.avrlibc_version || '2.0.0' }}/configure" \
             --prefix="$NATIVE_PREFIX" --build="$(gcc -dumpmachine)" --host=avr
           make -j"$(nproc)"
           make install
@@ -215,7 +216,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bison flex texinfo gawk m4 autoconf automake \
+          sudo apt-get install -y build-essential bison flex texinfo gawk m4 \
             curl xz-utils bzip2 zstd file zip
 
       - name: Install NDK ${{ env.NDK_VERSION }}
@@ -252,35 +253,16 @@ jobs:
 
           mkdir -p "$WORK/src" "$WORK/build" "$WORK/host-libs" "$WORK/out/avr-gcc"
           cd "$WORK/src"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '15.2.0' }}/gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
-          AVRLIBC_VER="${{ inputs.avrlibc_version || '2.3.2' }}"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          AVRLIBC_VER="${{ inputs.avrlibc_version || '2.0.0' }}"
           AVRLIBC_TAG="avr-libc-${AVRLIBC_VER//./_}-release"
-          AVRLIBC_ASSET="avr-libc-${AVRLIBC_VER}.tar.bz2"
-          if curl -fL --retry 5 --retry-all-errors \
-            -o "$AVRLIBC_ASSET" \
-            "https://github.com/avrdudes/avr-libc/releases/download/${AVRLIBC_TAG}/${AVRLIBC_ASSET}"; then
-            tar -xjf "$AVRLIBC_ASSET"
-          else
-            echo "No release asset found; falling back to the avr-libc source tag"
-            AVRLIBC_TAG_ARCHIVE="avr-libc-${AVRLIBC_VER}.tar.gz"
-            curl -fL --retry 5 --retry-all-errors \
-              -o "$AVRLIBC_TAG_ARCHIVE" \
-              "https://codeload.github.com/avrdudes/avr-libc/tar.gz/refs/tags/${AVRLIBC_TAG}"
-            top_dir="$(tar -tzf "$AVRLIBC_TAG_ARCHIVE" | sed -n '1s#/.*##p')"
-            tar -xzf "$AVRLIBC_TAG_ARCHIVE"
-            mv "$top_dir" "avr-libc-${AVRLIBC_VER}"
-            (cd "avr-libc-${AVRLIBC_VER}" && ./bootstrap)
-          fi
+          curl -fL --retry 5 --retry-all-errors -O "https://github.com/avrdudes/avr-libc/releases/download/${AVRLIBC_TAG}/avr-libc-${AVRLIBC_VER}.tar.bz2"
 
-          tar -xf "gmp-${GMP_VERSION}.tar.xz"
-          tar -xf "mpfr-${MPFR_VERSION}.tar.xz"
-          tar -xf "mpc-${MPC_VERSION}.tar.gz"
-          tar -xf "binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
-          tar -xf "gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
+          for f in *.tar.*; do tar -xf "$f"; done
           rm -f *.tar.*
 
       - name: Cross-compile static GMP, MPFR, MPC
@@ -340,12 +322,13 @@ jobs:
             --disable-nls --disable-werror --disable-gdb --disable-sim \
             --disable-gold --disable-gprofng --disable-plugins --without-zstd \
             CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ \
-            CFLAGS_FOR_BUILD="-O2" CXXFLAGS_FOR_BUILD="-O2" LDFLAGS_FOR_BUILD="" \
+            CFLAGS_FOR_BUILD="-O2 -Wno-error" CXXFLAGS_FOR_BUILD="-O2 -Wno-error" \
+            LDFLAGS_FOR_BUILD="" \
             CC="$NDK_BIN/${HOST}${API}-clang" \
             CXX="$NDK_BIN/${HOST}${API}-clang++" \
             AR="$NDK_BIN/llvm-ar" RANLIB="$NDK_BIN/llvm-ranlib" \
             NM="$NDK_BIN/llvm-nm" STRIP="$NDK_BIN/llvm-strip" \
-            CFLAGS="-O2" CXXFLAGS="-O2" LDFLAGS="-static $EXTRA_LD"
+            CFLAGS="-O2 -Wno-error" CXXFLAGS="-O2 -Wno-error" LDFLAGS="-static $EXTRA_LD"
           make -j"$(nproc)" configure-host
 
           # qsort_r is only declared in new NDK API levels but exists in libc.a:
@@ -378,8 +361,12 @@ jobs:
 
           export ac_cv_func_posix_spawn=no ac_cv_func_posix_spawnp=no ac_cv_func_qsort_r=no
 
+          # GCC 7.3.0 host code needs <limits> on newer libstdc++ (missing
+          # transitive include). Force-include it only for C++ compilations.
+          GCC_CXX_EXTRA="-include limits -Wno-error"
+
           mkdir -p "$WORK/build/gcc" && cd "$WORK/build/gcc"
-          "$WORK/src/gcc-${{ inputs.gcc_version || '15.2.0' }}/configure" \
+          "$WORK/src/gcc-${{ inputs.gcc_version || '7.3.0' }}/configure" \
             --build="$BUILD" --host="$HOST" --target=avr \
             --prefix="$WORK/out/avr-gcc" \
             --enable-languages=c,c++ --with-avrlibc --with-dwarf2 \
@@ -387,17 +374,21 @@ jobs:
             --disable-threads --disable-libssp --disable-libquadmath \
             --disable-libgomp --disable-libatomic --disable-libstdcxx \
             --disable-libada --disable-libcc1 --disable-plugin --disable-lto \
-            --without-isl --without-zstd \
+            --without-isl \
             --with-gmp="$WORK/host-libs" \
             --with-mpfr="$WORK/host-libs" \
             --with-mpc="$WORK/host-libs" \
             CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ \
-            CFLAGS_FOR_BUILD="-O2" CXXFLAGS_FOR_BUILD="-O2" LDFLAGS_FOR_BUILD="" \
+            CFLAGS_FOR_BUILD="-O2 -Wno-error" \
+            CXXFLAGS_FOR_BUILD="-O2 $GCC_CXX_EXTRA" \
+            LDFLAGS_FOR_BUILD="" \
             CC="$NDK_BIN/${HOST}${API}-clang" \
             CXX="$NDK_BIN/${HOST}${API}-clang++" \
             AR="$NDK_BIN/llvm-ar" RANLIB="$NDK_BIN/llvm-ranlib" \
             NM="$NDK_BIN/llvm-nm" STRIP="$NDK_BIN/llvm-strip" \
-            CFLAGS="-O2" CXXFLAGS="-O2" LDFLAGS="-static -static-libstdc++ $EXTRA_LD" \
+            CFLAGS="-O2 -Wno-error" \
+            CXXFLAGS="-O2 $GCC_CXX_EXTRA" \
+            LDFLAGS="-static -static-libstdc++ $EXTRA_LD" \
             AR_FOR_TARGET=avr-ar AS_FOR_TARGET=avr-as LD_FOR_TARGET=avr-ld \
             NM_FOR_TARGET=avr-nm RANLIB_FOR_TARGET=avr-ranlib STRIP_FOR_TARGET=avr-strip \
             CC_FOR_TARGET=avr-gcc CXX_FOR_TARGET=avr-g++ \
@@ -423,7 +414,7 @@ jobs:
           OUT="$WORK/out/avr-gcc"
 
           mkdir -p "$WORK/build/avrlibc" && cd "$WORK/build/avrlibc"
-          "$WORK/src/avr-libc-${{ inputs.avrlibc_version || '2.3.2' }}/configure" \
+          "$WORK/src/avr-libc-${{ inputs.avrlibc_version || '2.0.0' }}/configure" \
             --prefix="$OUT" --build="$(gcc -dumpmachine)" --host=avr
           make -j"$(nproc)"
           make install
@@ -462,7 +453,7 @@ jobs:
           exec > >(tee -a "$LOGS/package-${{ matrix.abi }}.log") 2>&1
           OUT="$WORK/out/avr-gcc"
           ABI="${{ matrix.abi }}"
-          GCCV="${{ inputs.gcc_version || '15.2.0' }}"
+          GCCV="${{ inputs.gcc_version || '7.3.0' }}"
           TV="${{ inputs.tools_version || '7.3.0-atmel3.6.1-arduino7' }}"
 
           # 1) full toolchain, links dereferenced (works on filesystems without links)
@@ -506,7 +497,7 @@ jobs:
           #    extract into  ~/.arduino15/packages/arduino/tools/
           #    result:       tools/avr-gcc/<TV>/{bin,avr,lib,libexec}
           #    plus the files needed to make arduino:avr (GCC 7.3 recipes) work
-          #    with this GCC 15 build (no LTO) and to wire up the .so executables.
+          #    with this build (no LTO) and to wire up the .so executables.
           A="$WORK/arduino/avr-gcc/$TV"
           rm -rf "$WORK/arduino"; mkdir -p "$A"
           cp -aL "$OUT/." "$A/"
