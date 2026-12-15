@@ -122,7 +122,9 @@ jobs:
           # GCC 7.3.0 (and binutils 2.26) predate several transitive C++ include
           # removals in newer libstdc++. Force-include <limits> only for C++
           # compilations so C files are unaffected.
-          GCC_CXX_EXTRA="-include limits -Wno-error"
+          # Also force C++11 because modern host GCC defaults to gnu++17,
+          # which removed the 'register' keyword used in GCC's cfns.h.
+          GCC_CXX_EXTRA="-include limits -Wno-error -std=gnu++11"
 
           mkdir -p "$WORK/build/gcc" && cd "$WORK/build/gcc"
           "$WORK/src/gcc-${{ inputs.gcc_version || '7.3.0' }}/configure" \
@@ -379,7 +381,9 @@ jobs:
 
           # GCC 7.3.0 host code needs <limits> on newer libstdc++ (missing
           # transitive include). Force-include it only for C++ compilations.
-          GCC_CXX_EXTRA="-include limits -Wno-error"
+          # Also force C++11 because NDK 29's Clang defaults to C++17,
+          # which removed the 'register' keyword used in GCC's cfns.h.
+          GCC_CXX_EXTRA="-include limits -Wno-error -std=gnu++11"
 
           mkdir -p "$WORK/build/gcc" && cd "$WORK/build/gcc"
           "$WORK/src/gcc-${{ inputs.gcc_version || '7.3.0' }}/configure" \
@@ -409,6 +413,13 @@ jobs:
             NM_FOR_TARGET=avr-nm RANLIB_FOR_TARGET=avr-ranlib STRIP_FOR_TARGET=avr-strip \
             CC_FOR_TARGET=avr-gcc CXX_FOR_TARGET=avr-g++ \
             CFLAGS_FOR_TARGET="-Os -g" CXXFLAGS_FOR_TARGET="-Os -g" LDFLAGS_FOR_TARGET=""
+
+          # --- Fix for Android 32-bit off_t in libcpp ---
+          # Bionic defines off_t as long (32-bit) even on 64-bit ABIs, but GCC's
+          # libcpp expects a 64-bit off_t. This sed patch adds an explicit cast.
+          if [ -f libcpp/files.c ]; then
+            sed -i 's|file->buffer = _cpp_convert_input (pfile,|file->buffer = _cpp_convert_input (pfile, (off_t) \&file->st.st_size,|' libcpp/files.c
+          fi
 
           # GCC has its own libiberty: apply the same posix_spawn fix
           make configure-libiberty
