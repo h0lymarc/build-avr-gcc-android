@@ -89,13 +89,12 @@ jobs:
         run: |
           mkdir -p "$WORK/src" "$WORK/build"
           cd "$WORK/src"
-          # NOTE: binutils 2.26 was released before GNU switched to .tar.xz,
-          # so the archive is .tar.bz2. Use ftp.gnu.org for older releases.
+          # binutils 2.26 was released before GNU switched to .tar.xz -> .tar.bz2
           curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.bz2"
           curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          # avr-libc 2.0.0 is not on GitHub Releases (only 2.2.0+ are). Fetch from Savannah.
           AVRLIBC_VER="${{ inputs.avrlibc_version || '2.0.0' }}"
-          AVRLIBC_TAG="avr-libc-${AVRLIBC_VER//./_}-release"
-          curl -fL --retry 5 --retry-all-errors -O "https://github.com/avrdudes/avr-libc/releases/download/${AVRLIBC_TAG}/avr-libc-${AVRLIBC_VER}.tar.bz2"
+          curl -fL --retry 5 --retry-all-errors -O "https://download.savannah.gnu.org/releases/avr-libc/avr-libc-${AVRLIBC_VER}.tar.bz2"
 
           tar -xf "binutils-${{ inputs.binutils_version || '2.26' }}.tar.bz2"
           tar -xf "gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
@@ -272,12 +271,12 @@ jobs:
           curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
           curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
           curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
-          # binutils 2.26 is .tar.bz2 (released before GNU switched to .tar.xz)
+          # binutils 2.26 -> .tar.bz2
           curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.bz2"
           curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          # avr-libc 2.0.0 -> Savannah
           AVRLIBC_VER="${{ inputs.avrlibc_version || '2.0.0' }}"
-          AVRLIBC_TAG="avr-libc-${AVRLIBC_VER//./_}-release"
-          curl -fL --retry 5 --retry-all-errors -O "https://github.com/avrdudes/avr-libc/releases/download/${AVRLIBC_TAG}/avr-libc-${AVRLIBC_VER}.tar.bz2"
+          curl -fL --retry 5 --retry-all-errors -O "https://download.savannah.gnu.org/releases/avr-libc/avr-libc-${AVRLIBC_VER}.tar.bz2"
 
           for f in *.tar.*; do tar -xf "$f"; done
           rm -f *.tar.*
