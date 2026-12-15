@@ -383,7 +383,12 @@ jobs:
           # transitive include). Force-include it only for C++ compilations.
           # Also force C++11 because NDK 29's Clang defaults to C++17,
           # which removed the 'register' keyword used in GCC's cfns.h.
-          GCC_CXX_EXTRA="-include limits -Wno-error -std=gnu++11"
+          #
+          # _FILE_OFFSET_BITS=64 makes off_t 64-bit on 32-bit ABIs (armv7),
+          # so it matches struct stat.st_size / cpp_buffer.buf_valid (long long).
+          # Without it, libcpp/files.c fails with:
+          #   no known conversion from 'long long *' to 'off_t *' (aka 'long *')
+          GCC_CXX_EXTRA="-include limits -Wno-error -std=gnu++11 -D_FILE_OFFSET_BITS=64"
 
           mkdir -p "$WORK/build/gcc" && cd "$WORK/build/gcc"
           "$WORK/src/gcc-${{ inputs.gcc_version || '7.3.0' }}/configure" \
@@ -406,20 +411,13 @@ jobs:
             CXX="$NDK_BIN/${HOST}${API}-clang++" \
             AR="$NDK_BIN/llvm-ar" RANLIB="$NDK_BIN/llvm-ranlib" \
             NM="$NDK_BIN/llvm-nm" STRIP="$NDK_BIN/llvm-strip" \
-            CFLAGS="-O2 -Wno-error" \
+            CFLAGS="-O2 -Wno-error -D_FILE_OFFSET_BITS=64" \
             CXXFLAGS="-O2 $GCC_CXX_EXTRA" \
             LDFLAGS="-static -static-libstdc++ $EXTRA_LD" \
             AR_FOR_TARGET=avr-ar AS_FOR_TARGET=avr-as LD_FOR_TARGET=avr-ld \
             NM_FOR_TARGET=avr-nm RANLIB_FOR_TARGET=avr-ranlib STRIP_FOR_TARGET=avr-strip \
             CC_FOR_TARGET=avr-gcc CXX_FOR_TARGET=avr-g++ \
             CFLAGS_FOR_TARGET="-Os -g" CXXFLAGS_FOR_TARGET="-Os -g" LDFLAGS_FOR_TARGET=""
-
-          # --- Fix for Android 32-bit off_t in libcpp ---
-          # Bionic defines off_t as long (32-bit) even on 64-bit ABIs, but GCC's
-          # libcpp expects a 64-bit off_t. This sed patch adds an explicit cast.
-          if [ -f libcpp/files.c ]; then
-            sed -i 's|file->buffer = _cpp_convert_input (pfile,|file->buffer = _cpp_convert_input (pfile, (off_t) \&file->st.st_size,|' libcpp/files.c
-          fi
 
           # GCC has its own libiberty: apply the same posix_spawn fix
           make configure-libiberty
