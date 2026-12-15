@@ -8,7 +8,7 @@ on:
         default: "28"
         required: true
       binutils_version:
-        default: "2.47"
+        default: "2.26"
         required: true
       gcc_version:
         default: "15.2.0"
@@ -78,8 +78,8 @@ jobs:
         run: |
           mkdir -p "$WORK/src" "$WORK/build"
           cd "$WORK/src"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.47' }}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '15.2.0' }}/gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '15.2.0' }}/gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
           AVRLIBC_VER="${{ inputs.avrlibc_version || '2.3.2' }}"
           AVRLIBC_TAG="avr-libc-${AVRLIBC_VER//./_}-release"
           AVRLIBC_ASSET="avr-libc-${AVRLIBC_VER}.tar.bz2"
@@ -99,7 +99,7 @@ jobs:
             (cd "avr-libc-${AVRLIBC_VER}" && ./bootstrap)
           fi
 
-          tar -xf "binutils-${{ inputs.binutils_version || '2.47' }}.tar.xz"
+          tar -xf "binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
           tar -xf "gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
           rm -f *.tar.*
 
@@ -107,7 +107,7 @@ jobs:
         run: |
           exec > >(tee -a "$LOGS/native-binutils.log") 2>&1
           mkdir -p "$WORK/build/binutils" && cd "$WORK/build/binutils"
-          "$WORK/src/binutils-${{ inputs.binutils_version || '2.47' }}/configure" \
+          "$WORK/src/binutils-${{ inputs.binutils_version || '2.26' }}/configure" \
             --prefix="$NATIVE_PREFIX" --target=avr \
             --disable-nls --disable-werror --disable-gdb --disable-sim \
             --disable-gold --disable-gprofng --disable-plugins --without-zstd
@@ -252,11 +252,11 @@ jobs:
 
           mkdir -p "$WORK/src" "$WORK/build" "$WORK/host-libs" "$WORK/out/avr-gcc"
           cd "$WORK/src"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.47' }}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '15.2.0' }}/gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '15.2.0' }}/gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
           AVRLIBC_VER="${{ inputs.avrlibc_version || '2.3.2' }}"
           AVRLIBC_TAG="avr-libc-${AVRLIBC_VER//./_}-release"
           AVRLIBC_ASSET="avr-libc-${AVRLIBC_VER}.tar.bz2"
@@ -279,7 +279,7 @@ jobs:
           tar -xf "gmp-${GMP_VERSION}.tar.xz"
           tar -xf "mpfr-${MPFR_VERSION}.tar.xz"
           tar -xf "mpc-${MPC_VERSION}.tar.gz"
-          tar -xf "binutils-${{ inputs.binutils_version || '2.47' }}.tar.xz"
+          tar -xf "binutils-${{ inputs.binutils_version || '2.26' }}.tar.xz"
           tar -xf "gcc-${{ inputs.gcc_version || '15.2.0' }}.tar.xz"
           rm -f *.tar.*
 
@@ -333,7 +333,7 @@ jobs:
           export ac_cv_func_posix_spawn=no ac_cv_func_posix_spawnp=no ac_cv_func_qsort_r=no
 
           mkdir -p "$WORK/build/binutils" && cd "$WORK/build/binutils"
-          "$WORK/src/binutils-${{ inputs.binutils_version || '2.47' }}/configure" \
+          "$WORK/src/binutils-${{ inputs.binutils_version || '2.26' }}/configure" \
             --build="$BUILD" --host="$HOST" --target=avr \
             --prefix="$WORK/out/avr-gcc" \
             --disable-shared --enable-static \
