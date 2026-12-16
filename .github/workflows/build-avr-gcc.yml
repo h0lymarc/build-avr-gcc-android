@@ -82,16 +82,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --reinstall ca-certificates
-          sudo update-ca-certificates
+          sudo update-ca-certificates --fresh
           echo "CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
 
       - name: Download & extract sources
         run: |
           mkdir -p "$WORK/src" "$WORK/build"
           cd "$WORK/src"
+          # All GNU downloads use ftp.gnu.org (canonical FSF host with a stable,
+          # complete TLS chain). ftpmirror.gnu.org is a random redirector and
+          # some of its mirrors serve incomplete certificate chains.
+          #
           # binutils 2.26 was released before GNU switched to .tar.xz -> .tar.bz2
           curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.bz2"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
           # avr-libc 2.0.0 is not on GitHub Releases (only 2.2.0+ are). Fetch from Savannah.
           AVRLIBC_VER="${{ inputs.avrlibc_version || '2.0.0' }}"
           curl -fL --retry 5 --retry-all-errors -O "https://download.savannah.gnu.org/releases/avr-libc/avr-libc-${AVRLIBC_VER}.tar.bz2"
@@ -193,13 +197,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Only arm64-v8a and x86_64 (both 64-bit). armeabi-v7a removed because
+        # its 32-bit off_t needs the -D_FILE_OFFSET_BITS=64 workaround and the
+        # ABI is not required here.
         include:
           - abi: arm64-v8a
             host: aarch64-linux-android
             gmp_flags: ""
-          - abi: armeabi-v7a
-            host: armv7a-linux-androideabi
-            gmp_flags: "--disable-assembly"
           - abi: x86_64
             host: x86_64-linux-android
             gmp_flags: ""
@@ -233,7 +237,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --reinstall ca-certificates
-          sudo update-ca-certificates
+          sudo update-ca-certificates --fresh
           echo "CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
 
       - name: Install NDK ${{ env.NDK_VERSION }}
@@ -270,12 +274,15 @@ jobs:
 
           mkdir -p "$WORK/src" "$WORK/build" "$WORK/host-libs" "$WORK/out/avr-gcc"
           cd "$WORK/src"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
+          # All GNU downloads use ftp.gnu.org (canonical FSF host with a stable,
+          # complete TLS chain). ftpmirror.gnu.org is a random redirector and
+          # some of its mirrors serve incomplete certificate chains.
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VERSION}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/mpfr/mpfr-${MPFR_VERSION}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/mpc/mpc-${MPC_VERSION}.tar.gz"
           # binutils 2.26 -> .tar.bz2
           curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/binutils/binutils-${{ inputs.binutils_version || '2.26' }}.tar.bz2"
-          curl -fL --retry 5 --retry-all-errors -O "https://ftpmirror.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
+          curl -fL --retry 5 --retry-all-errors -O "https://ftp.gnu.org/gnu/gcc/gcc-${{ inputs.gcc_version || '7.3.0' }}/gcc-${{ inputs.gcc_version || '7.3.0' }}.tar.xz"
           # avr-libc 2.0.0 -> Savannah
           AVRLIBC_VER="${{ inputs.avrlibc_version || '2.0.0' }}"
           curl -fL --retry 5 --retry-all-errors -O "https://download.savannah.gnu.org/releases/avr-libc/avr-libc-${AVRLIBC_VER}.tar.bz2"
@@ -384,10 +391,8 @@ jobs:
           # Also force C++11 because NDK 29's Clang defaults to C++17,
           # which removed the 'register' keyword used in GCC's cfns.h.
           #
-          # _FILE_OFFSET_BITS=64 makes off_t 64-bit on 32-bit ABIs (armv7),
-          # so it matches struct stat.st_size / cpp_buffer.buf_valid (long long).
-          # Without it, libcpp/files.c fails with:
-          #   no known conversion from 'long long *' to 'off_t *' (aka 'long *')
+          # -D_FILE_OFFSET_BITS=64 is a harmless no-op on these 64-bit ABIs
+          # (kept for consistency in case armeabi-v7a is re-added later).
           GCC_CXX_EXTRA="-include limits -Wno-error -std=gnu++11 -D_FILE_OFFSET_BITS=64"
 
           mkdir -p "$WORK/build/gcc" && cd "$WORK/build/gcc"
